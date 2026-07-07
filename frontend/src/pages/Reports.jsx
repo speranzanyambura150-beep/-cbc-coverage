@@ -117,12 +117,28 @@ function OutcomesTab({ gradeOpts, areaOpts }) {
   const [grade, setGrade] = useState("");
   const [area, setArea] = useState("");
   const [rows, setRows] = useState([]);
+  const [openSubStrand, setOpenSubStrand] = useState(null);
 
   useEffect(() => {
     if (grade && area)
       api.get(`/reports/learning-outcomes/?grade=${grade}&learning_area=${area}`)
-        .then((r) => setRows(r.data));
+        .then((r) => {
+          setRows(r.data);
+          setOpenSubStrand(null);
+        });
   }, [grade, area]);
+
+  const groups = [];
+  const groupIndex = {};
+  for (const r of rows) {
+    if (!(r.sub_strand in groupIndex)) {
+      groupIndex[r.sub_strand] = groups.length;
+      groups.push({ sub_strand: r.sub_strand, outcomes: [] });
+    }
+    groups[groupIndex[r.sub_strand]].outcomes.push(r);
+  }
+
+  const toggle = (name) => setOpenSubStrand((cur) => (cur === name ? null : name));
 
   return (
     <div className="bg-white rounded-2xl p-6 border border-gray-100">
@@ -138,21 +154,50 @@ function OutcomesTab({ gradeOpts, areaOpts }) {
           {areaOpts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select>
       </div>
-      <table className="w-full text-sm">
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i} className="border-t border-gray-100">
-              <td className="py-2 text-gray-500">{r.sub_strand}</td>
-              <td>{r.outcome}</td>
-              <td className="text-right">
-                {r.covered
-                  ? <span className="text-forest">covered</span>
-                  : <span className="text-gray-400">pending</span>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+
+      {groups.length === 0 && grade && area && (
+        <p className="text-gray-500 text-sm">No outcomes found.</p>
+      )}
+      {groups.length === 0 && (!grade || !area) && (
+        <p className="text-gray-500 text-sm">Choose a grade and learning area to see outcomes.</p>
+      )}
+
+      <div className="flex flex-col gap-2">
+        {groups.map((g) => {
+          const coveredCount = g.outcomes.filter((o) => o.covered).length;
+          const isOpen = openSubStrand === g.sub_strand;
+          return (
+            <div key={g.sub_strand} className="border border-gray-100 rounded-xl overflow-hidden">
+              <button
+                onClick={() => toggle(g.sub_strand)}
+                className="w-full flex justify-between items-center px-4 py-3 bg-sand hover:bg-sand/70 text-left"
+              >
+                <span className="font-medium text-sm">{g.sub_strand}</span>
+                <span className="flex items-center gap-3">
+                  <span className="text-xs text-gray-500">
+                    {coveredCount}/{g.outcomes.length} covered
+                  </span>
+                  <span className={`text-gray-400 transition-transform ${isOpen ? "rotate-180" : ""}`}>
+                    ▾
+                  </span>
+                </span>
+              </button>
+              {isOpen && (
+                <div className="divide-y divide-gray-50">
+                  {g.outcomes.map((o, i) => (
+                    <div key={i} className="flex justify-between items-center px-4 py-2.5 text-sm">
+                      <span>{o.outcome}</span>
+                      {o.covered
+                        ? <span className="text-forest text-xs font-medium whitespace-nowrap ml-4">covered</span>
+                        : <span className="text-gray-400 text-xs whitespace-nowrap ml-4">pending</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -4,7 +4,7 @@ import api from "../api";
 import { useAuth } from "../store";
 
 const BLANK = {
-  week_number: 1, lesson_number: 1, sub_strand: "", learning_outcome: "",
+  week_number: 1, lesson_number: 1, sub_strand: "",
   key_inquiry_question: "", learning_experiences: "", learning_resources: "",
   assessment: "", reflection: "",
 };
@@ -16,9 +16,11 @@ export default function SchemeEditor() {
   const [scheme, setScheme] = useState(null);
   const [subs, setSubs] = useState([]);
   const [outcomes, setOutcomes] = useState([]);
+  const [selectedOutcomes, setSelectedOutcomes] = useState([]);
   const [row, setRow] = useState(BLANK);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const load = () =>
     api.get(`/schemes/${id}/`).then((r) => {
@@ -35,10 +37,24 @@ export default function SchemeEditor() {
   useEffect(() => { load(); }, [id]);
 
   const handleSubStrandChange = (subId) => {
-    setRow({ ...row, sub_strand: subId, learning_outcome: "" });
+    setRow({ ...row, sub_strand: subId });
+    setSelectedOutcomes([]);
     const found = subs.find((s) => String(s.id) === String(subId));
     setOutcomes(found?.outcomes || []);
   };
+
+  const toggleOutcome = (outcomeId) => {
+    const idStr = String(outcomeId);
+    setSelectedOutcomes((prev) =>
+      prev.includes(idStr) ? prev.filter((x) => x !== idStr) : [...prev, idStr]
+    );
+  };
+
+  const selectAllOutcomes = () => {
+    setSelectedOutcomes(outcomes.map((o) => String(o.id)));
+  };
+
+  const clearOutcomes = () => setSelectedOutcomes([]);
 
   const wrap = (fn) => async (...a) => {
     setError("");
@@ -52,15 +68,30 @@ export default function SchemeEditor() {
 
   const addRow = wrap(async () => {
     if (!row.sub_strand) { setError("Choose a sub-strand."); return; }
-    await api.post("/scheme-items/", {
-      ...row, scheme: scheme.id,
-      sub_strand: Number(row.sub_strand),
-      learning_outcome: row.learning_outcome ? Number(row.learning_outcome) : null,
-    });
-    setRow({ ...BLANK, week_number: row.week_number + 1, lesson_number: 1 });
-    setOutcomes([]);
-    load();
+    setSaving(true);
+    try {
+      let week = row.week_number;
+      let lesson = row.lesson_number;
+      const outcomesToUse = selectedOutcomes.length > 0 ? selectedOutcomes : [null];
+      for (const outcomeId of outcomesToUse) {
+        await api.post("/scheme-items/", {
+          ...row, scheme: scheme.id,
+          sub_strand: Number(row.sub_strand),
+          learning_outcome: outcomeId ? Number(outcomeId) : null,
+          week_number: week,
+          lesson_number: lesson,
+        });
+        lesson += 1;
+      }
+      setRow({ ...BLANK, week_number: week + 1, lesson_number: 1 });
+      setSelectedOutcomes([]);
+      setOutcomes([]);
+      load();
+    } finally {
+      setSaving(false);
+    }
   });
+
   const delRow = wrap(async (itemId) => { await api.delete(`/scheme-items/${itemId}/`); load(); });
   const submit = wrap(async () => { await api.post(`/schemes/${id}/submit/`); load(); });
   const recall = wrap(async () => { await api.post(`/schemes/${id}/recall/`); load(); });
@@ -120,16 +151,25 @@ export default function SchemeEditor() {
               <tr key={it.id} className="border-t border-gray-50 align-top">
                 <td className="px-3 py-2">{it.week_number}</td>
                 <td className="px-3 py-2">{it.lesson_number}</td>
-                <td className="px-3 py-2">{it.strand_name}<div className="text-gray-500">{it.sub_strand_name}</div></td>
-                <td className="px-3 py-2 text-gray-600">{it.learning_outcome_description || <span className="text-gray-300">—</span>}</td>
+                <td className="px-3 py-2">
+                  {it.strand_name}
+                  <div className="text-gray-500">{it.sub_strand_name}</div>
+                </td>
+                <td className="px-3 py-2 text-gray-600">
+                  {it.learning_outcome_description || <span className="text-gray-300">—</span>}
+                </td>
                 <td className="px-3 py-2">{it.key_inquiry_question}</td>
                 <td className="px-3 py-2">{it.learning_experiences}</td>
                 <td className="px-3 py-2">{it.learning_resources}</td>
                 <td className="px-3 py-2">{it.assessment}</td>
-                <td className="px-3 py-2">{editable && <button onClick={() => delRow(it.id)} className="text-brick">×</button>}</td>
+                <td className="px-3 py-2">
+                  {editable && <button onClick={() => delRow(it.id)} className="text-brick">×</button>}
+                </td>
               </tr>
             ))}
-            {scheme.items.length === 0 && <tr><td colSpan={9} className="px-3 py-4 text-gray-500">No weeks added yet.</td></tr>}
+            {scheme.items.length === 0 && (
+              <tr><td colSpan={9} className="px-3 py-4 text-gray-500">No weeks added yet.</td></tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -153,13 +193,43 @@ export default function SchemeEditor() {
                 {subs.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
               </select>
             </label>
-            <label className="text-xs text-gray-500 col-span-4">Specific learning outcome
-              <select className="w-full rounded-lg border border-gray-200 px-2 py-1.5 text-sm"
-                value={row.learning_outcome} onChange={(e) => setRow({ ...row, learning_outcome: e.target.value })}>
-                <option value="">Select outcome (optional)</option>
-                {outcomes.map((o) => <option key={o.id} value={o.id}>{o.description}</option>)}
-              </select>
-            </label>
+
+            {outcomes.length > 0 && (
+              <div className="col-span-4">
+                <div className="flex justify-between items-center mb-1">
+                  <div className="text-xs text-gray-500">
+                    Specific learning outcomes — pick one or more; each one becomes its own lesson row
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={selectAllOutcomes} className="text-xs text-forest font-medium">
+                      Select all
+                    </button>
+                    <button type="button" onClick={clearOutcomes} className="text-xs text-gray-500">
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                <div className="bg-gray-50 rounded-lg border border-gray-200 p-2 flex flex-col gap-1">
+                  {outcomes.map((o) => (
+                    <label key={o.id} className="flex items-start gap-2 cursor-pointer text-sm">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={selectedOutcomes.includes(String(o.id))}
+                        onChange={() => toggleOutcome(o.id)}
+                      />
+                      <span>{o.description}</span>
+                    </label>
+                  ))}
+                </div>
+                {selectedOutcomes.length > 0 && (
+                  <div className="text-xs text-gray-500 mt-1">
+                    {selectedOutcomes.length} outcome{selectedOutcomes.length > 1 ? "s" : ""} selected — will create {selectedOutcomes.length} lesson row{selectedOutcomes.length > 1 ? "s" : ""}
+                  </div>
+                )}
+              </div>
+            )}
+
             <input className="rounded-lg border border-gray-200 px-2 py-1.5 text-sm col-span-2"
               placeholder="Key inquiry question" value={row.key_inquiry_question}
               onChange={(e) => setRow({ ...row, key_inquiry_question: e.target.value })} />
@@ -174,7 +244,9 @@ export default function SchemeEditor() {
               onChange={(e) => setRow({ ...row, assessment: e.target.value })} />
           </div>
           <div className="flex justify-between items-center mt-3">
-            <button onClick={addRow} className="bg-forest/10 text-forest rounded-lg px-4 py-2 text-sm">Add week</button>
+            <button onClick={addRow} disabled={saving} className="bg-forest/10 text-forest rounded-lg px-4 py-2 text-sm disabled:opacity-40">
+              {saving ? "Adding..." : "Add week"}
+            </button>
             <button onClick={submit} className="bg-forest text-white rounded-xl px-5 py-2 text-sm">Submit for approval</button>
           </div>
         </div>
