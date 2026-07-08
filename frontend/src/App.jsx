@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./store";
+import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Layout from "./pages/Layout";
 import Overview from "./pages/Overview";
@@ -52,6 +53,7 @@ function TeacherRoutes() {
 
 export default function App() {
   const role = useAuth((s) => s.user?.role);
+  const access = useAuth((s) => s.access);
 
   return (
     <Routes>
@@ -59,9 +61,13 @@ export default function App() {
       <Route
         path="/"
         element={
-          <Protected>
-            <Layout />
-          </Protected>
+          access ? (
+            <Protected>
+              <Layout />
+            </Protected>
+          ) : (
+            <Landing />
+          )
         }
       >
         {role === "admin" ? AdminRoutes() : TeacherRoutes()}
