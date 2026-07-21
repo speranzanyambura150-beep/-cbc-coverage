@@ -67,6 +67,8 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
+import dj_database_url
+
 _PRAGMAS = (
     "PRAGMA journal_mode=WAL;"
     "PRAGMA synchronous=NORMAL;"
@@ -77,17 +79,22 @@ _PRAGMAS = (
     "PRAGMA mmap_size=268435456;"
 )
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": env("SQLITE_PATH", str(BASE_DIR / "db.sqlite3"), "DJANGO_DB_PATH"),
-        "OPTIONS": {
-            "timeout": 20,
-            "init_command": "PRAGMA foreign_keys=ON;" if TESTING else _PRAGMAS,
-            **({} if TESTING else {"transaction_mode": "IMMEDIATE"}),
-        },
+if env("DATABASE_URL", ""):
+    DATABASES = {
+        "default": dj_database_url.config(conn_max_age=600)
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": env("SQLITE_PATH", str(BASE_DIR / "db.sqlite3"), "DJANGO_DB_PATH"),
+            "OPTIONS": {
+                "timeout": 20,
+                "init_command": "PRAGMA foreign_keys=ON;" if TESTING else _PRAGMAS,
+                **({} if TESTING else {"transaction_mode": "IMMEDIATE"}),
+            },
+        }
+    }
 
 AUTH_USER_MODEL = "accounts.User"
 
