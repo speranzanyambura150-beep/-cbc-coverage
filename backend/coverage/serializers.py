@@ -3,7 +3,7 @@ from rest_framework import serializers
 from curriculum.models import SubStrand
 from .models import (
     School, Term, TermBreak, Stream, TeacherAssignment, Scheme, SchemeItem,
-    LessonRecord, CoverageStat, Alert,
+    LessonRecord, TermRecordSignOff, CoverageStat, Alert,
 )
 
 
@@ -94,6 +94,8 @@ class SchemeSerializer(serializers.ModelSerializer):
                             "review_note", "created_at", "updated_at"]
 
     def get_teacher_name(self, obj):
+        if not obj.teacher:
+            return "Unassigned"
         return obj.teacher.get_full_name() or obj.teacher.username
 
     def get_reviewed_by_name(self, obj):
@@ -144,6 +146,34 @@ class LessonRecordSerializer(serializers.ModelSerializer):
         if not assigned:
             raise serializers.ValidationError("You are not assigned to this learning area and grade.")
         return attrs
+
+
+class TermRecordSignOffSerializer(serializers.ModelSerializer):
+    term_name = serializers.CharField(source="term.__str__", read_only=True)
+    teacher_name = serializers.SerializerMethodField()
+    reviewed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = TermRecordSignOff
+        fields = ["id", "teacher", "teacher_name", "term", "term_name", "status",
+                  "reviewed_by", "reviewed_by_name", "reviewed_at",
+                  "created_at", "updated_at",
+                  "teacher_signature", "teacher_signed_at",
+                  "headteacher_signature", "headteacher_signed_at"]
+        read_only_fields = ["teacher", "status", "reviewed_by", "reviewed_at",
+                            "created_at", "updated_at",
+                            "teacher_signature", "teacher_signed_at",
+                            "headteacher_signature", "headteacher_signed_at"]
+
+    def get_teacher_name(self, obj):
+        if not obj.teacher:
+            return "Unassigned"
+        return obj.teacher.get_full_name() or obj.teacher.username
+
+    def get_reviewed_by_name(self, obj):
+        if not obj.reviewed_by:
+            return None
+        return obj.reviewed_by.get_full_name() or obj.reviewed_by.username
 
 
 class CoverageStatSerializer(serializers.ModelSerializer):

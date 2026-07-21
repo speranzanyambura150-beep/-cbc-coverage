@@ -1,33 +1,29 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../store";
-
 const adminNav = [
   { to: "/", label: "Overview", end: true },
   { to: "/schemes", label: "Schemes" },
+  { to: "/approvals", label: "Approvals" },
   { to: "/reports", label: "Reports" },
   { to: "/teachers", label: "Teachers" },
   { to: "/curriculum", label: "Curriculum" },
   { to: "/setup", label: "Setup" },
   { to: "/alerts", label: "Alerts" },
 ];
-
 const teacherNav = [
   { to: "/", label: "My teaching", end: true },
   { to: "/schemes", label: "Schemes" },
   { to: "/log", label: "Log lesson" },
   { to: "/records", label: "Records of work" },
 ];
-
 export default function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const nav = user?.role === "admin" ? adminNav : teacherNav;
-
   const signOut = () => {
     logout();
-    navigate("/login");
+    navigate("/");
   };
-
   return (
     <div className="flex min-h-screen bg-sand">
       <aside className="w-64 bg-forest text-white flex flex-col p-5">

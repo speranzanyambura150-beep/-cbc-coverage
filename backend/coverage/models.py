@@ -131,6 +131,39 @@ class LessonRecord(models.Model):
         ]
 
 
+class TermRecordSignOff(models.Model):
+    """One sign-off per teacher per term for the 'Record of Work' report."""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        SUBMITTED = "submitted", "Submitted"
+        APPROVED = "approved", "Approved"
+
+    teacher = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="term_signoffs")
+    term = models.ForeignKey(Term, on_delete=models.CASCADE, related_name="record_signoffs")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                    null=True, blank=True, related_name="reviewed_term_signoffs")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    # --- Digital signatures ---
+    teacher_signature = models.TextField(blank=True, default="")  # base64 PNG data URL
+    teacher_signed_at = models.DateTimeField(null=True, blank=True)
+    headteacher_signature = models.TextField(blank=True, default="")  # base64 PNG data URL
+    headteacher_signed_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("teacher", "term")
+        indexes = [models.Index(fields=["teacher", "term"])]
+
+    def __str__(self):
+        return f"{self.teacher} sign-off for {self.term}"
+
+
 class CoverageStat(models.Model):
     grade = models.ForeignKey(Grade, on_delete=models.CASCADE, related_name="coverage_stats")
     stream = models.ForeignKey(Stream, on_delete=models.CASCADE, null=True, blank=True, related_name="coverage_stats")

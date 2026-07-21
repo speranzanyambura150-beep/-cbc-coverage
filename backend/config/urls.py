@@ -2,9 +2,7 @@ from django.contrib import admin
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
-
 from accounts.auth_views import ThrottledLoginView, logout, change_password, reset_teacher_password
-
 from accounts.views import UserViewSet
 from curriculum.views import (
     GradeViewSet, LearningAreaViewSet, StrandViewSet,
@@ -13,11 +11,10 @@ from curriculum.views import (
 from coverage.views import (
     SchoolViewSet, TermViewSet, TermBreakViewSet, StreamViewSet,
     TeacherAssignmentViewSet, SchemeViewSet, SchemeItemViewSet, LessonRecordViewSet,
-    CoverageStatViewSet, AlertViewSet, overview, teacher_dashboard,
+    TermRecordSignOffViewSet, CoverageStatViewSet, AlertViewSet, overview, teacher_dashboard,
 )
 from coverage import reports
 from coverage import exports
-
 router = DefaultRouter()
 router.register("users", UserViewSet)
 router.register("grades", GradeViewSet)
@@ -33,9 +30,9 @@ router.register("assignments", TeacherAssignmentViewSet, basename="assignment")
 router.register("schemes", SchemeViewSet, basename="scheme")
 router.register("scheme-items", SchemeItemViewSet, basename="schemeitem")
 router.register("lessons", LessonRecordViewSet, basename="lesson")
+router.register("term-signoffs", TermRecordSignOffViewSet, basename="termsignoff")
 router.register("coverage-stats", CoverageStatViewSet, basename="coveragestat")
 router.register("alerts", AlertViewSet)
-
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/auth/login/", ThrottledLoginView.as_view()),

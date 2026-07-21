@@ -202,6 +202,7 @@ def export_scheme_pdf(request, scheme_id):
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F3F1EA")]),
     ]))
     el.append(table)
+
     doc.build(el)
     buf.seek(0)
     resp = HttpResponse(buf.getvalue(), content_type="application/pdf")
@@ -213,6 +214,7 @@ def export_scheme_pdf(request, scheme_id):
 @permission_classes([IsAuthenticated])
 def export_records_pdf(request):
     from .reports import records_rows, _resolve_term as _rt
+    from .models import TermRecordSignOff
     term_id = _rt(request)
     term = Term.objects.filter(id=term_id).first()
     school = School.objects.first()
@@ -250,8 +252,66 @@ def export_records_pdf(request):
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F3F1EA")]),
     ]))
     el.append(table)
+    el.append(Spacer(1, 1 * cm))
+
+    # Signature section (term-level sign-off, not tied to a single scheme)
+    import base64
+    from reportlab.platypus import Image as RLImage
+
+    signoff = None
+    if rows:
+        teacher_id = LessonRecord.objects.filter(term_id=term_id).values_list(
+            "teacher_id", flat=True).first()
+        if teacher_id:
+            signoff = TermRecordSignOff.objects.filter(
+                teacher_id=teacher_id, term_id=term_id).first()
+
+    def sig_cell(label, sig_data, signed_at, name):
+        content = []
+        content.append(Paragraph(f"<b>{label}</b>", styles["Normal"]))
+        if sig_data:
+            try:
+                img_data = sig_data.split(",")[1] if "," in sig_data else sig_data
+                img_bytes = base64.b64decode(img_data)
+                img_buf = BytesIO(img_bytes)
+                img = RLImage(img_buf, width=6*cm, height=2*cm)
+                content.append(img)
+            except Exception:
+                content.append(Paragraph("_" * 40, styles["Normal"]))
+        else:
+            content.append(Spacer(1, 1.5*cm))
+            content.append(Paragraph("_" * 40, styles["Normal"]))
+            content.append(Paragraph("Not yet signed", styles["Normal"]))
+        content.append(Paragraph(name or "", styles["Normal"]))
+        if signed_at:
+            content.append(Paragraph(
+                f"Signed: {signed_at.strftime('%d %b %Y')}", styles["Normal"]))
+        return content
+
+    sig_table_data = [[
+        sig_cell("Teacher's Signature",
+                 signoff.teacher_signature if signoff else "",
+                 signoff.teacher_signed_at if signoff else None,
+                 teacher_name),
+        sig_cell("Head Teacher's Signature",
+                 signoff.headteacher_signature if signoff else "",
+                 signoff.headteacher_signed_at if signoff else None,
+                 school.head_teacher if school else ""),
+    ]]
+    sig_table = Table(sig_table_data, colWidths=[14*cm, 14*cm])
+    sig_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("BOX", (0, 0), (0, 0), 0.5, colors.HexColor("#CCCCCC")),
+        ("BOX", (1, 0), (1, 0), 0.5, colors.HexColor("#CCCCCC")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    el.append(sig_table)
+
     doc.build(el)
     buf.seek(0)
     resp = HttpResponse(buf.getvalue(), content_type="application/pdf")
-    resp["Content-Disposition"] = 'attachment; filename="record_of_work.pdf"'
+    resp["Content-Disposition"] = 'attachment; filename="records-of-work.pdf"'
     return resp

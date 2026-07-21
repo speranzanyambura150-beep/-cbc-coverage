@@ -6,13 +6,13 @@ from django.utils import timezone
 
 from .models import (
     School, Term, TermBreak, Stream, TeacherAssignment, Scheme, SchemeItem,
-    LessonRecord, CoverageStat, Alert,
+    LessonRecord, TermRecordSignOff, CoverageStat, Alert,
 )
 from .permissions import is_admin, IsAdminOrReadOnly
 from .serializers import (
     SchoolSerializer, TermSerializer, TermBreakSerializer, StreamSerializer,
     TeacherAssignmentSerializer, SchemeSerializer, SchemeItemSerializer,
-    LessonRecordSerializer, CoverageStatSerializer, AlertSerializer,
+    LessonRecordSerializer, TermRecordSignOffSerializer, CoverageStatSerializer, AlertSerializer,
 )
 
 
@@ -212,6 +212,112 @@ class LessonRecordViewSet(viewsets.ModelViewSet):
         from django.db import transaction
         with transaction.atomic():
             serializer.save(teacher=self.request.user)
+
+
+class TermRecordSignOffViewSet(viewsets.ModelViewSet):
+    """One sign-off per teacher per term, for the 'Record of Work' report."""
+    serializer_class = TermRecordSignOffSerializer
+
+    def get_queryset(self):
+        qs = TermRecordSignOff.objects.select_related("teacher", "term", "reviewed_by").order_by("-updated_at")
+        term = self.request.query_params.get("term")
+        if term:
+            qs = qs.filter(term_id=term)
+        if is_admin(self.request.user):
+            return qs
+        return qs.filter(teacher=self.request.user)
+
+    @action(detail=False, methods=["get"])
+    def mine(self, request):
+        """Get (or create) the current user's sign-off for a given term. Expects ?term=<id>"""
+        term_id = request.query_params.get("term")
+        if not term_id:
+            return Response({"detail": "term is required."}, status=400)
+        obj, _ = TermRecordSignOff.objects.get_or_create(teacher=request.user, term_id=term_id)
+        return Response(TermRecordSignOffSerializer(obj, context={"request": request}).data)
+
+    @action(detail=False, methods=["get"])
+    def for_teacher(self, request):
+        """Admin: get (or create) a specific teacher's sign-off for a term. Expects ?term=<id>&teacher=<id>"""
+        if not is_admin(request.user):
+            return Response({"detail": "Only an admin can view another teacher's sign-off."}, status=403)
+        term_id = request.query_params.get("term")
+        teacher_id = request.query_params.get("teacher")
+        if not term_id or not teacher_id:
+            return Response({"detail": "term and teacher are required."}, status=400)
+        obj, _ = TermRecordSignOff.objects.get_or_create(teacher_id=teacher_id, term_id=term_id)
+        return Response(TermRecordSignOffSerializer(obj, context={"request": request}).data)
+
+    def _guard_owner(self, obj):
+        if not is_admin(self.request.user) and obj.teacher_id != self.request.user.id:
+            return Response({"detail": "Not your record."}, status=403)
+        return None
+
+    @action(detail=True, methods=["post"])
+    def submit(self, request, pk=None):
+        obj = self.get_object()
+        guard = self._guard_owner(obj)
+        if guard:
+            return guard
+        obj.status = TermRecordSignOff.Status.SUBMITTED
+        obj.save(update_fields=["status", "updated_at"])
+        return Response(TermRecordSignOffSerializer(obj, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def recall(self, request, pk=None):
+        obj = self.get_object()
+        guard = self._guard_owner(obj)
+        if guard:
+            return guard
+        if obj.status not in (TermRecordSignOff.Status.SUBMITTED, TermRecordSignOff.Status.APPROVED):
+            return Response({"detail": "Only submitted or approved records can be recalled."}, status=400)
+        obj.status = TermRecordSignOff.Status.DRAFT
+        obj.reviewed_by = None
+        obj.reviewed_at = None
+        # Headteacher sign-off no longer applies once the record is reopened.
+        obj.headteacher_signature = ""
+        obj.headteacher_signed_at = None
+        obj.save()
+        return Response(TermRecordSignOffSerializer(obj, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        if not is_admin(request.user):
+            return Response(status=403)
+        obj = self.get_object()
+        obj.status = TermRecordSignOff.Status.APPROVED
+        obj.reviewed_by = request.user
+        obj.reviewed_at = timezone.now()
+        obj.save()
+        return Response(TermRecordSignOffSerializer(obj, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def sign_teacher(self, request, pk=None):
+        """Teacher signs their own term record. Expects {"signature": "data:image/png;base64,..."}"""
+        obj = self.get_object()
+        if obj.teacher_id != request.user.id:
+            return Response({"detail": "Only this record's teacher can sign here."}, status=403)
+        signature = request.data.get("signature")
+        if not signature:
+            return Response({"detail": "signature is required."}, status=400)
+        obj.teacher_signature = signature
+        obj.teacher_signed_at = timezone.now()
+        obj.save(update_fields=["teacher_signature", "teacher_signed_at"])
+        return Response(TermRecordSignOffSerializer(obj, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def sign_headteacher(self, request, pk=None):
+        """Admin/headteacher signs a term record (anytime, no approval gate). Expects {"signature": "data:image/png;base64,..."}"""
+        if not is_admin(request.user):
+            return Response({"detail": "Only an admin can sign as headteacher."}, status=403)
+        obj = self.get_object()
+        signature = request.data.get("signature")
+        if not signature:
+            return Response({"detail": "signature is required."}, status=400)
+        obj.headteacher_signature = signature
+        obj.headteacher_signed_at = timezone.now()
+        obj.save(update_fields=["headteacher_signature", "headteacher_signed_at"])
+        return Response(TermRecordSignOffSerializer(obj, context={"request": request}).data)
 
 
 class CoverageStatViewSet(viewsets.ReadOnlyModelViewSet):

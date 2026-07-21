@@ -77,11 +77,11 @@ export default function Login() {
             <div className="text-gray-500 text-sm">Grace Wanjiru</div>
           </button>
           <button
-            onClick={() => submit("david", "password")}
+            onClick={() => submit("Clarence", "password")}
             className="rounded-xl border border-gray-200 bg-white p-4 text-left"
           >
             <div className="font-bold">Teacher</div>
-            <div className="text-gray-500 text-sm">David Otieno</div>
+            <div className="text-gray-500 text-sm">Clarence Clarence</div>
           </button>
         </div>
       </div>

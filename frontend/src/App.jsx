@@ -15,13 +15,12 @@ import Schemes from "./pages/Schemes";
 import SchemeEditor from "./pages/SchemeEditor";
 import SchemesReview from "./pages/SchemesReview";
 import RecordsOfWork from "./pages/RecordsOfWork";
+import Approvals from "./pages/Approvals";
 import Profile from "./pages/Profile";
-
 function Protected({ children }) {
   const access = useAuth((s) => s.access);
   return access ? children : <Navigate to="/login" replace />;
 }
-
 function AdminRoutes() {
   return (
     <>
@@ -29,6 +28,7 @@ function AdminRoutes() {
       <Route path="reports" element={<Reports />} />
       <Route path="schemes" element={<SchemesReview />} />
       <Route path="schemes/:id" element={<SchemeEditor />} />
+      <Route path="approvals" element={<Approvals />} />
       <Route path="teachers" element={<Teachers />} />
       <Route path="curriculum" element={<Curriculum />} />
       <Route path="setup" element={<Setup />} />
@@ -37,7 +37,6 @@ function AdminRoutes() {
     </>
   );
 }
-
 function TeacherRoutes() {
   return (
     <>
@@ -50,11 +49,9 @@ function TeacherRoutes() {
     </>
   );
 }
-
 export default function App() {
   const role = useAuth((s) => s.user?.role);
   const access = useAuth((s) => s.access);
-
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
