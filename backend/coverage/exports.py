@@ -215,6 +215,7 @@ def export_scheme_pdf(request, scheme_id):
 def export_records_pdf(request):
     from .reports import records_rows, _resolve_term as _rt
     from .models import TermRecordSignOff
+    from .permissions import is_admin
     term_id = _rt(request)
     term = Term.objects.filter(id=term_id).first()
     school = School.objects.first()
@@ -258,13 +259,14 @@ def export_records_pdf(request):
     import base64
     from reportlab.platypus import Image as RLImage
 
+    teacher_id = request.query_params.get("teacher")
+    if not teacher_id and not is_admin(request.user):
+        teacher_id = request.user.id
+
     signoff = None
-    if rows:
-        teacher_id = LessonRecord.objects.filter(term_id=term_id).values_list(
-            "teacher_id", flat=True).first()
-        if teacher_id:
-            signoff = TermRecordSignOff.objects.filter(
-                teacher_id=teacher_id, term_id=term_id).first()
+    if teacher_id:
+        signoff = TermRecordSignOff.objects.filter(
+            teacher_id=teacher_id, term_id=term_id).first()
 
     def sig_cell(label, sig_data, signed_at, name):
         content = []
