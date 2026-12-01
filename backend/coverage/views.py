@@ -1,31 +1,80 @@
+from django.db.models import Count, Prefetch, Q
 from rest_framework import viewsets
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.utils import timezone
 
+from accounts.models import User
+from accounts.serializers import SchoolAdminCreateSerializer
+
 from .models import (
     School, Term, TermBreak, Stream, TeacherAssignment, Scheme, SchemeItem,
     LessonRecord, TermRecordSignOff, CoverageStat, Alert,
 )
-from .permissions import is_admin, IsAdminOrReadOnly
+from .permissions import (
+    is_admin, is_super_admin, get_school, scope_to_school, IsAdminOrReadOnly, IsSuperAdmin,
+)
 from .serializers import (
-    SchoolSerializer, TermSerializer, TermBreakSerializer, StreamSerializer,
+    SchoolSerializer, SchoolManageSerializer, SchoolCreateSerializer,
+    SchoolAdminBriefSerializer, TermSerializer, TermBreakSerializer, StreamSerializer,
     TeacherAssignmentSerializer, SchemeSerializer, SchemeItemSerializer,
     LessonRecordSerializer, TermRecordSignOffSerializer, CoverageStatSerializer, AlertSerializer,
 )
 
 
 class SchoolViewSet(viewsets.ModelViewSet):
+    """
+    Super admin: list / add / edit schools and add school admins.
+    Everyone signed in: GET/PATCH /schools/current/ for their own school profile.
+    Schools are never deleted (that would orphan all their data): deactivate instead.
+    """
     queryset = School.objects.all()
-    serializer_class = SchoolSerializer
-    permission_classes = [IsAdminOrReadOnly]
+    serializer_class = SchoolManageSerializer
+    http_method_names = ["get", "post", "put", "patch", "head", "options"]
+
+    def get_permissions(self):
+        if self.action == "current":
+            return [IsAuthenticated()]
+        return [IsSuperAdmin()]
+
+    def get_queryset(self):
+        return (
+            School.objects.annotate(
+                teachers_count=Count("users", filter=Q(users__role="teacher"), distinct=True),
+                admins_count=Count("users", filter=Q(users__role="admin"), distinct=True),
+                lessons_count=Count("users__lessons", distinct=True),
+                schemes_count=Count("users__schemes", distinct=True),
+            )
+            .prefetch_related(Prefetch(
+                "users", queryset=User.objects.filter(role="admin").order_by("id"),
+                to_attr="admin_users"))
+            .order_by("name")
+        )
+
+    def create(self, request, *args, **kwargs):
+        ser = SchoolCreateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        school = ser.save()
+        data = SchoolManageSerializer(self.get_queryset().get(pk=school.pk)).data
+        return Response(data, status=201)
+
+    @action(detail=True, methods=["post"])
+    def admins(self, request, pk=None):
+        """Add another school admin to this school. Body: first_name, last_name, email, password."""
+        school = self.get_object()
+        ser = SchoolAdminCreateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        admin = ser.save(school=school)
+        return Response(SchoolAdminBriefSerializer(admin).data, status=201)
 
     @action(detail=False, methods=["get", "put", "patch"])
     def current(self, request):
-        school = School.objects.first()
-        if not school:
-            school = School.objects.create()
+        school = get_school(request)
+        if school is None:
+            msg = ("Open a school first." if is_super_admin(request.user)
+                   else "Your account is not linked to a school.")
+            return Response({"detail": msg}, status=404)
         if request.method in ("PUT", "PATCH"):
             if not is_admin(request.user):
                 return Response(status=403)
@@ -60,6 +109,7 @@ class TeacherAssignmentViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = TeacherAssignment.objects.select_related("teacher", "learning_area", "grade").order_by("id")
+        qs = scope_to_school(qs, self.request, "teacher__school")
         if is_admin(self.request.user):
             return qs
         return qs.filter(teacher=self.request.user)
@@ -78,6 +128,7 @@ class SchemeViewSet(viewsets.ModelViewSet):
             qs = qs.filter(term_id=term)
         if status_f:
             qs = qs.filter(status=status_f)
+        qs = scope_to_school(qs, self.request, "teacher__school")
         if is_admin(self.request.user):
             return qs
         return qs.filter(teacher=self.request.user)
@@ -163,6 +214,7 @@ class SchemeItemViewSet(viewsets.ModelViewSet):
         scheme = self.request.query_params.get("scheme")
         if scheme:
             qs = qs.filter(scheme_id=scheme)
+        qs = scope_to_school(qs, self.request, "scheme__teacher__school")
         if is_admin(self.request.user):
             return qs
         return qs.filter(scheme__teacher=self.request.user)
@@ -204,6 +256,7 @@ class LessonRecordViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = LessonRecord.objects.select_related("stream", "sub_strand__strand", "term").order_by("-date", "-id")
+        qs = scope_to_school(qs, self.request, "teacher__school")
         if is_admin(self.request.user):
             return qs
         return qs.filter(teacher=self.request.user)
@@ -223,6 +276,7 @@ class TermRecordSignOffViewSet(viewsets.ModelViewSet):
         term = self.request.query_params.get("term")
         if term:
             qs = qs.filter(term_id=term)
+        qs = scope_to_school(qs, self.request, "teacher__school")
         if is_admin(self.request.user):
             return qs
         return qs.filter(teacher=self.request.user)
@@ -245,6 +299,8 @@ class TermRecordSignOffViewSet(viewsets.ModelViewSet):
         teacher_id = request.query_params.get("teacher")
         if not term_id or not teacher_id:
             return Response({"detail": "term and teacher are required."}, status=400)
+        if not scope_to_school(User.objects.filter(pk=teacher_id), request, "school").exists():
+            return Response({"detail": "Teacher not found in this school."}, status=404)
         obj, _ = TermRecordSignOff.objects.get_or_create(teacher_id=teacher_id, term_id=term_id)
         return Response(TermRecordSignOffSerializer(obj, context={"request": request}).data)
 
@@ -377,8 +433,9 @@ def overview(request):
         "behind_by": max(0, expected - actual),
         "sub_strands_covered": covered,
         "sub_strands_total": total,
-        "lessons_recorded": LessonRecord.objects.count(),
-        "active_teachers": request.user.__class__.objects.filter(role="teacher").count(),
+        "lessons_recorded": scope_to_school(LessonRecord.objects.all(), request, "teacher__school").count(),
+        "active_teachers": scope_to_school(
+            User.objects.filter(role="teacher"), request, "school").count(),
         "alerts": Alert.objects.filter(resolved=False).count(),
     })
 

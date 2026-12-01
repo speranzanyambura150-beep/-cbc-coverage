@@ -4,8 +4,11 @@ import { useAuth } from "./store";
 const api = axios.create({ baseURL: "/api" });
 
 api.interceptors.request.use((config) => {
-  const token = useAuth.getState().access;
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  const { access, user, school } = useAuth.getState();
+  if (access) config.headers.Authorization = `Bearer ${access}`;
+  // Super admin working inside one school: tell the API which one.
+  // (The server ignores this header for everybody else.)
+  if (user?.is_super_admin && school?.id) config.headers["X-School-Id"] = school.id;
   return config;
 });
 

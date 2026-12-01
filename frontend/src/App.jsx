@@ -17,6 +17,9 @@ import SchemesReview from "./pages/SchemesReview";
 import RecordsOfWork from "./pages/RecordsOfWork";
 import Approvals from "./pages/Approvals";
 import Profile from "./pages/Profile";
+import Schools from "./pages/Schools";
+import SuperAdminLayout from "./pages/SuperAdminLayout";
+import OpenedSchoolFrame from "./components/OpenedSchoolFrame";
 function Protected({ children }) {
   const access = useAuth((s) => s.access);
   return access ? children : <Navigate to="/login" replace />;
@@ -51,7 +54,30 @@ function TeacherRoutes() {
 }
 export default function App() {
   const role = useAuth((s) => s.user?.role);
+  const isSuperAdmin = useAuth((s) => s.user?.is_super_admin);
+  const openedSchool = useAuth((s) => s.school);
   const access = useAuth((s) => s.access);
+
+  // Super admin on the platform-wide view: only the All schools page.
+  if (access && isSuperAdmin && !openedSchool) {
+    return (
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route
+          path="/"
+          element={
+            <Protected>
+              <SuperAdminLayout />
+            </Protected>
+          }
+        >
+          <Route index element={<Schools />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    );
+  }
+
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
@@ -67,7 +93,17 @@ export default function App() {
           )
         }
       >
-        {role === "admin" ? AdminRoutes() : TeacherRoutes()}
+        {role === "admin" ? (
+          isSuperAdmin ? (
+            // Super admin inside one school: same pages as the school admin,
+            // plus a bar that shows the school and a way back to All schools.
+            <Route element={<OpenedSchoolFrame />}>{AdminRoutes()}</Route>
+          ) : (
+            AdminRoutes()
+          )
+        ) : (
+          TeacherRoutes()
+        )}
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

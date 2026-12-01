@@ -1,14 +1,21 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from curriculum.models import Grade, LearningArea, SubStrand, LearningOutcome
 
 
 class School(models.Model):
     name = models.CharField(max_length=128, default="My School")
+    code = models.CharField(max_length=10, blank=True, default="")
     county = models.CharField(max_length=64, blank=True, default="")
     sub_county = models.CharField(max_length=64, blank=True, default="")
     head_teacher = models.CharField(max_length=128, blank=True, default="")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["name"]
 
     def __str__(self):
         return self.name

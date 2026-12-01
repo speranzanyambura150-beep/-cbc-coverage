@@ -1,5 +1,9 @@
+from django.db import transaction
 from rest_framework import serializers
 
+from accounts.models import User
+from accounts.permissions import get_school
+from accounts.serializers import SchoolAdminCreateSerializer
 from curriculum.models import SubStrand
 from .models import (
     School, Term, TermBreak, Stream, TeacherAssignment, Scheme, SchemeItem,
@@ -8,9 +12,81 @@ from .models import (
 
 
 class SchoolSerializer(serializers.ModelSerializer):
+    """The school's own profile (Setup page). Code / active flag are super-admin only."""
+
     class Meta:
         model = School
-        fields = ["id", "name", "county", "sub_county", "head_teacher"]
+        fields = ["id", "name", "code", "county", "sub_county", "head_teacher", "is_active"]
+        read_only_fields = ["code", "is_active"]
+
+
+class SchoolAdminBriefSerializer(serializers.ModelSerializer):
+    name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ["id", "name", "email", "username"]
+
+    def get_name(self, obj):
+        return obj.get_full_name() or obj.username
+
+
+class SchoolManageSerializer(serializers.ModelSerializer):
+    """What the super admin sees on the All schools page."""
+    teachers_count = serializers.IntegerField(read_only=True, default=0)
+    admins_count = serializers.IntegerField(read_only=True, default=0)
+    lessons_count = serializers.IntegerField(read_only=True, default=0)
+    schemes_count = serializers.IntegerField(read_only=True, default=0)
+    admins = serializers.SerializerMethodField()
+
+    class Meta:
+        model = School
+        fields = ["id", "name", "code", "county", "sub_county", "head_teacher",
+                  "is_active", "created_at",
+                  "teachers_count", "admins_count", "lessons_count", "schemes_count",
+                  "admins"]
+        read_only_fields = ["created_at"]
+
+    def get_admins(self, obj):
+        admins = getattr(obj, "admin_users", None)
+        if admins is None:
+            admins = obj.users.filter(role=User.Role.ADMIN)
+        return SchoolAdminBriefSerializer(admins, many=True).data
+
+    def validate_code(self, value):
+        return (value or "").strip().upper()[:10]
+
+
+def make_school_code(name):
+    return "".join(w[0] for w in name.split() if w[:1].isalnum())[:6].upper()
+
+
+class SchoolCreateSerializer(serializers.ModelSerializer):
+    """Create a school and its first school admin in one go."""
+    admin = SchoolAdminCreateSerializer()
+
+    class Meta:
+        model = School
+        fields = ["id", "name", "code", "county", "sub_county", "admin"]
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("School name is required.")
+        if School.objects.filter(name__iexact=value).exists():
+            raise serializers.ValidationError("A school with this name already exists.")
+        return value
+
+    @transaction.atomic
+    def create(self, validated_data):
+        admin_data = validated_data.pop("admin")
+        code = (validated_data.get("code") or "").strip().upper()
+        validated_data["code"] = (code or make_school_code(validated_data["name"]))[:10]
+        school = School.objects.create(**validated_data)
+        admin = SchoolAdminCreateSerializer().create({**admin_data, "school": school})
+        school.head_teacher = admin.get_full_name() or admin.username
+        school.save(update_fields=["head_teacher"])
+        return school
 
 
 class TermBreakSerializer(serializers.ModelSerializer):
@@ -43,6 +119,10 @@ class TeacherAssignmentSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         teacher = attrs.get("teacher")
+        request = self.context.get("request")
+        school = get_school(request) if request else None
+        if school is not None and teacher is not None and teacher.school_id != school.id:
+            raise serializers.ValidationError("That teacher belongs to a different school.")
         areas = set(TeacherAssignment.objects.filter(teacher=teacher)
                     .exclude(id=self.instance.id if self.instance else None)
                     .values_list("learning_area_id", flat=True))
